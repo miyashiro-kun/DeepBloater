@@ -87,10 +87,12 @@ impl App {
         self.status = "Memproses, tunggu sebentar...".into();
         let (tx, ctx, root) = (self.tx.clone(), ctx.clone(), self.root);
         thread::spawn(move || {
-            let log: Vec<String> = job.map(|(a, ids)| if root && !adb::run(&["shell", "su -c id"]).is_ok_and(|o| o.contains("uid=0")) {
+            let log: Vec<String> = job.map(|(a, ids)| {
+                if root && !adb::run(&["shell", "su -c id"]).is_ok_and(|o| o.contains("uid=0")) {
                     return vec!["Akses root tidak tersedia. Pastikan HP sudah root dan izinkan Shell di aplikasi root.".into()];
                 }
-                ids.iter().map(|i| apply(a, i, root)).collect()).unwrap_or_default();
+                ids.iter().map(|i| apply(a, i, root)).collect()
+            }).unwrap_or_default();
             match load() {
                 Ok(apps) => { let _ = tx.send(Msg::Apps(apps)); let _ = tx.send(Msg::Status(log.join("\n"))); }
                 Err(e) => { let _ = tx.send(Msg::Status(format!("{}\n{e}", log.join("\n")))); }
