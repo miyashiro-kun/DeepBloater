@@ -1,0 +1,37 @@
+name: Build Windows EXE
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Siapkan ADB dan pengambil ikon
+        run: |
+          Invoke-WebRequest https://dl.google.com/android/repository/platform-tools-latest-windows.zip -OutFile pt.zip
+          Expand-Archive pt.zip -DestinationPath .
+          foreach ($f in "adb.exe","AdbWinApi.dll","AdbWinUsbApi.dll","NOTICE.txt") { Copy-Item "platform-tools/$f" assets/ }
+          $jar = (Get-ChildItem "$env:ANDROID_HOME/platforms/*/android.jar" | Sort-Object FullName | Select-Object -Last 1).FullName
+          $d8 = (Get-ChildItem "$env:ANDROID_HOME/build-tools/*/d8.bat" | Sort-Object FullName | Select-Object -Last 1).FullName
+          javac --release 8 -cp $jar -d classes java/Icons.java
+          & $d8 --min-api 26 --lib $jar --output assets classes/Icons.class
+      - name: Build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AndroidDebloater
+          path: target/release/debloater.exe
+          if-no-files-found: error
+      - name: Rilis (khusus tag v*)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME target/release/debloater.exe --generate-notes
