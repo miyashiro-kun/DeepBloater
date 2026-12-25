@@ -1,0 +1,13 @@
+[package]
+name = "debloater"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "=0.29.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+base64 = "0.22"
+
+[profile.release]
+strip = true
+lto = true
