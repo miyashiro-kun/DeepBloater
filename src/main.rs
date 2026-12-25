@@ -55,7 +55,7 @@ fn load() -> Result<Vec<Raw>, String> {
     Ok(apps)
 }
 
-fn apply(action: Action, id: &str) -> String {
+fn apply(action: Action, id: &str, root: bool) -> String {
     let args: &[&str] = match action {
         Action::Disable => &["shell", "pm", "disable-user", "--user", "0", id],
         Action::Enable => &["shell", "pm", "enable", id],
@@ -63,24 +63,34 @@ fn apply(action: Action, id: &str) -> String {
         Action::Restore => &["shell", "cmd", "package", "install-existing", id],
         Action::Stop => &["shell", "am", "force-stop", id],
     };
-    let result = adb::run(args).unwrap_or_else(|e| e);
-    let line = format!("{}: {}", args[1..].join(" "), result.trim());
+    let command = args[1..].join(" ");
+    let result = if root {
+        // With root, "pm disable" also works on many packages that refuse disable-user
+        let command = command.replace("disable-user", "disable");
+        adb::run(&["shell", &format!("su -c '{command}'")])
+    } else {
+        adb::run(args)
+    }.unwrap_or_else(|e| e);
+    let line = format!("{}{command}: {}", if root { "[root] " } else { "" }, result.trim());
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(adb::dir().join("riwayat.txt")) {
         let _ = writeln!(f, "{line}");
     }
     line
 }
 
-struct App { apps: Vec<Pkg>, query: String, filter: Filter, status: String, busy: bool,
+struct App { root: bool, apps: Vec<Pkg>, query: String, filter: Filter, status: String, busy: bool,
     pending: Option<(Action, Vec<String>)>, tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Msg> }
 
 impl App {
     fn work(&mut self, ctx: &egui::Context, job: Option<(Action, Vec<String>)>) {
         self.busy = true;
         self.status = "Memproses, tunggu sebentar...".into();
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let (tx, ctx, root) = (self.tx.clone(), ctx.clone(), self.root);
         thread::spawn(move || {
-            let log: Vec<String> = job.map(|(a, ids)| ids.iter().map(|i| apply(a, i)).collect()).unwrap_or_default();
+            let log: Vec<String> = job.map(|(a, ids)| if root && !adb::run(&["shell", "su -c id"]).is_ok_and(|o| o.contains("uid=0")) {
+                    return vec!["Akses root tidak tersedia. Pastikan HP sudah root dan izinkan Shell di aplikasi root.".into()];
+                }
+                ids.iter().map(|i| apply(a, i, root)).collect()).unwrap_or_default();
             match load() {
                 Ok(apps) => { let _ = tx.send(Msg::Apps(apps)); let _ = tx.send(Msg::Status(log.join("\n"))); }
                 Err(e) => { let _ = tx.send(Msg::Status(format!("{}\n{e}", log.join("\n")))); }
@@ -106,6 +116,7 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.heading("Android Debloater");
                 if ui.add_enabled(!self.busy, egui::Button::new("Muat ulang")).clicked() { self.work(ctx, None); }
+                ui.add_enabled(!self.busy, egui::Checkbox::new(&mut self.root, "Mode root"));
                 if self.busy { ui.spinner(); }
             });
             ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Cari nama atau package").desired_width(f32::INFINITY).margin(10.0));
@@ -199,7 +210,7 @@ fn main() -> eframe::Result {
         cc.egui_ctx.set_visuals(v);
         cc.egui_ctx.style_mut(|s| s.spacing.button_padding = egui::vec2(16.0, 8.0));
         let (tx, rx) = mpsc::channel();
-        let mut app = App { apps: vec![], query: String::new(), filter: Filter::All, status: String::new(), busy: false, pending: None, tx, rx };
+        let mut app = App { root: false, apps: vec![], query: String::new(), filter: Filter::All, status: String::new(), busy: false, pending: None, tx, rx };
         app.work(&cc.egui_ctx, None);
         Ok(Box::new(app))
     }))
